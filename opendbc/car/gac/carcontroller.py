@@ -18,7 +18,7 @@ class CarController(CarControllerBase):
 
     # LKAS_CMD replaces the camera's 100 Hz frame (the panda blocks the camera's), so it is sent every frame.
     # this replaces stock ICA steering while openpilot runs; stock ACC is untouched
-    if CS.lkas_cmd:
+    if False and CS.lkas_cmd:  # TEST ONLY: send nothing, relay closed + full pass-through
       apply_angle = apply_std_steer_angle_limits(actuators.steeringAngleDeg, self.apply_angle_last, CS.out.vEgoRaw,
                                                  CS.out.steeringAngleDeg, CC.latActive, CarControllerParams.ANGLE_LIMITS)
       can_sends.append(create_lkas_cmd(self.packer, CS.lkas_cmd, CC.latActive, apply_angle, self.frame % 256))

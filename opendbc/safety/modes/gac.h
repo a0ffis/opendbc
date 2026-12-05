@@ -131,7 +131,7 @@ static safety_config gac_init(uint16_t param) {
   SAFETY_UNUSED(param);
 
   static const CanMsg GAC_TX_MSGS[] = {
-    {GAC_LKAS_CMD, GAC_MAIN_BUS, 64, .check_relay = true},
+    {GAC_LKAS_CMD, GAC_MAIN_BUS, 64, .check_relay = false},  // TEST ONLY: forward the camera 0x17C to the car
   };
 
   static const RxCheck gac_rx_checks[] = {
