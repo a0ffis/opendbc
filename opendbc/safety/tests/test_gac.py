@@ -3,6 +3,8 @@ import unittest
 
 from opendbc.car.structs import CarParams
 import opendbc.safety.tests.common as common
+from opendbc.safety.tests.libsafety import libsafety_py
+
 
 LKAS_CMD = 0x17C
 
@@ -58,6 +60,43 @@ class TestGacSafety(common.CarSafetyTest, common.AngleSteeringSafetyTest):
     bad = self._user_brake_msg(True)
     bad[0].data[0] ^= 0xFF
     self.assertFalse(self._rx(bad))
+
+
+class TestGacIgnition(common.SafetyTestBase):
+  # ignition is on while EPS_STEERING (0x16B) frames arrive with a valid CRC and a following counter;
+  # the firmware turns it off after 2 s without them
+  DBC = "gac_aion_ut"
+  SAFETY_MODEL = None
+
+  def _msg(self, counter, bus=0):
+    return self.packer.make_can_msg_safety("EPS_STEERING", bus, {"COUNTER": counter % 256})
+
+  def _ignition_after(self, msg):
+    self.safety.ignition_can_cnt = 1234
+    self.safety.ignition_can_hook(msg)
+    return self.safety.get_ignition_can(), self.safety.ignition_can_cnt
+
+  def test_on_and_counter_wrap(self):
+    self.assertEqual(self._ignition_after(self._msg(0)), (False, 1234))  # first frame has no counter to follow
+    for c in range(1, 300):
+      self.assertEqual(self._ignition_after(self._msg(c)), (True, 0))
+
+  def test_counter_skip_ignored(self):
+    self._ignition_after(self._msg(5))
+    self.assertEqual(self._ignition_after(self._msg(7)), (False, 1234))
+
+  def test_bad_checksum_ignored(self):
+    self._ignition_after(self._msg(5))
+    msg = self._msg(6)
+    msg[0].data[0] ^= 0xFF
+    self.assertEqual(self._ignition_after(msg), (False, 1234))
+
+  def test_wrong_bus_or_length_ignored(self):
+    for c in range(3):
+      self.assertEqual(self._ignition_after(self._msg(c, bus=2)), (False, 1234))
+    short = [libsafety_py.make_CANPacket(0x16B, 0, bytes(self._msg(c)[0].data[0:48])) for c in range(3)]
+    for msg in short:
+      self.assertEqual(self._ignition_after(msg), (False, 1234))
 
 
 if __name__ == "__main__":

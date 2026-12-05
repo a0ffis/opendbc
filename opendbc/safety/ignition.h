@@ -10,6 +10,7 @@
 // read and reset by panda's firmware
 extern bool ignition_can;
 extern uint32_t ignition_can_cnt;
+// set once a car is seen whose harness ignition line is always powered: the firmware then ignores the line
 void ignition_can_reset(void);
 void ignition_can_hook(const CANPacket_t *msg);
 
@@ -24,6 +25,21 @@ static uint8_t prev_counter_rivian = IGNITION_NO_COUNTER;
 static uint8_t prev_counter_tesla = IGNITION_NO_COUNTER;
 static uint8_t prev_counter_vw_meb = IGNITION_NO_COUNTER;
 static uint8_t prev_counter_psa[3] = {IGNITION_NO_COUNTER, IGNITION_NO_COUNTER, IGNITION_NO_COUNTER};
+// GAC uses all 8 counter bits, so it tracks "seen" separately
+static bool prev_counter_gac_valid = false;
+static uint8_t prev_counter_gac = 0U;
+
+// CRC-16/XMODEM (poly 0x1021, init 0) over bytes 2..57, as the GAC E2E frames use. bitwise: one 100 Hz frame
+static uint16_t ignition_gac_crc16(const CANPacket_t *msg) {
+  uint16_t crc = 0U;
+  for (int i = 2; i < 58; i++) {
+    crc ^= (uint16_t)((uint16_t)msg->data[i] << 8U);
+    for (int b = 0; b < 8; b++) {
+      crc = ((crc & 0x8000U) != 0U) ? (uint16_t)((uint16_t)(crc << 1U) ^ 0x1021U) : (uint16_t)(crc << 1U);
+    }
+  }
+  return crc;
+}
 
 void ignition_can_reset(void) {
   ignition_can = false;
@@ -34,6 +50,8 @@ void ignition_can_reset(void) {
   for (int i = 0; i < 3; i++) {
     prev_counter_psa[i] = IGNITION_NO_COUNTER;
   }
+  prev_counter_gac_valid = false;
+  prev_counter_gac = 0U;
 }
 
 void ignition_can_hook(const CANPacket_t *msg) {
@@ -99,6 +117,22 @@ void ignition_can_hook(const CANPacket_t *msg) {
       ignition_can_cnt = 0U;
     }
     prev_counter_psa[msg->bus] = counter;
+  }
+
+  // GAC AION UT exception: the harness IGN pin is always powered, so ignition is "the EPS is talking".
+  // EPS_STEERING starts at READY and stops right at ignition off, with or without the harness relay;
+  // the 2 s no-message timeout in the firmware turns ignition off
+  if (msg_matches(msg, 0x16BU, 0U, 64U)) {
+    uint16_t checksum = (uint16_t)msg->data[0] | (uint16_t)((uint16_t)msg->data[1] << 8U);
+    if ((ignition_gac_crc16(msg) ^ 0x26DEU) == checksum) {
+      uint8_t counter = msg->data[2];
+      if (prev_counter_gac_valid && (counter == (uint8_t)(prev_counter_gac + 1U))) {
+        ignition_can = true;
+        ignition_can_cnt = 0U;
+      }
+      prev_counter_gac = counter;
+      prev_counter_gac_valid = true;
+    }
   }
 }
 
